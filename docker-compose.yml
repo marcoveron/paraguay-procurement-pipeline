@@ -3,9 +3,9 @@ services:
     image: postgres:16
     container_name: dncp-db
     environment:
-      POSTGRES_USER: dncp
-      POSTGRES_PASSWORD: dncp
-      POSTGRES_DB: dncp
+      POSTGRES_USER: ${POSTGRES_USER}
+      POSTGRES_PASSWORD:  ${POSTGRES_PASSWORD}
+      POSTGRES_DB: ${POSTGRES_DB}
     ports:
       - "5421:5432"
     volumes:
