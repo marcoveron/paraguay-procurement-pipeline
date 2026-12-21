@@ -6,6 +6,14 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 YEAR = "2025"
 TABLES = ["main", "awards", "awards_suppliers", "parties"]
+EXPECTED_COUNTS = {
+    "raw.main": 10876,
+    "raw.awards": 16545,
+    "raw.awards_suppliers": 16549,
+    "raw.parties": 59128,
+    "marts.top_suppliers": 3113,
+    "marts.top_buyers": 332,
+}
 
 # read environment variables from .env file 
 
@@ -33,6 +41,16 @@ def load_csv(conn, table, path):
                 copy.write(f.read())
             conn.commit()
 
+def check_counts(conn):
+    for table, expected_count in EXPECTED_COUNTS.items():
+        with conn.cursor() as cur:
+            cur.execute(f"SELECT COUNT(*) FROM {table}")
+            count = cur.fetchone()[0]
+            if count != expected_count:
+                raise ValueError(f"Count mismatch for {table}: expected {expected_count}, got {count}")
+            else:
+                print(f"Count check passed for {table}: {count} rows")
+
 def main():
     # Connect to the database
     directories = [ROOT / "sql/staging", ROOT / "sql/marts"]
@@ -47,6 +65,8 @@ def main():
             for sql_file in sorted(Path(directory).glob("*.sql")):
                 print(f"Running SQL file: {sql_file}")
                 run_sql_file(conn, sql_file)
+        # Check the counts of the tables
+        check_counts(conn)
 
 if __name__ == "__main__":
     main()  
