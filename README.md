@@ -1,6 +1,6 @@
 # Paraguay Public Procurement Pipeline
 
-An end-to-end data pipeline over **Paraguay's public procurement open data** (DNCP, OCDS format) for 2025: raw CSVs → PostgreSQL (raw / staging / marts) → Metabase dashboard.
+An end-to-end data pipeline over **Paraguay's public procurement open data** (DNCP, OCDS format) for 2025: raw CSVs → PostgreSQL (raw / staging / marts) → Metabase dashboard, orchestrated by a Python pipeline with row-count validation.
 
 It answers three questions about how the State spends money:
 
@@ -20,15 +20,19 @@ It answers three questions about how the State spends money:
 
 ```
 DNCP open data (CSV, OCDS flattened)
-        │
+        │   pipeline/run.py (Python + psycopg) orchestrates every step
         ▼
-  raw      → 4 tables loaded as-is (all TEXT), generated from CSV headers
+  raw      → 4 tables loaded as-is (all TEXT) with COPY FROM STDIN;
+        │     DDL generated from CSV headers
         │
         ▼
   staging  → typed, renamed, cleaned (timestamps, numeric amounts, trimmed names,
         │     derived status, role flags), primary keys enforced
         ▼
   marts    → one table per dashboard question
+        │
+        ▼
+  validate → row counts checked against expected values; the run fails on mismatch
         │
         ▼
   Metabase → dashboard (reads only the marts schema)
@@ -44,7 +48,7 @@ DNCP open data (CSV, OCDS flattened)
 | | `top_buyers` | 332 |
 | | `competition_by_method` | 34 |
 
-**Stack:** PostgreSQL 16, Docker Compose, Bash, SQL, Metabase.
+**Stack:** Python (psycopg 3), PostgreSQL 16, SQL, Docker Compose, Bash, Metabase.
 
 ## Business rules
 
@@ -66,7 +70,7 @@ Column-level details for each staging table are in [`docs/`](docs/).
 
 ## How to run
 
-Requirements: Docker and Docker Compose.
+Requirements: Docker and Python 3.10+.
 
 ```bash
 # 1. Configure credentials
@@ -78,36 +82,42 @@ cp .env.example .env
 # 3. Start Postgres and Metabase
 docker compose up -d
 
-# 4. Run the pipeline in order
-for f in sql/raw/03_*.sql sql/raw/04_*.sql sql/staging/*.sql sql/marts/*.sql; do
-  docker exec -i dncp-db psql -U dncp -d dncp < "$f"
-done
+# 4. Install dependencies
+python -m venv .venv && source .venv/bin/activate
+pip install -r requirements.txt
 
-# 5. Optional: data quality checks on raw
-docker exec -i dncp-db psql -U dncp -d dncp < sql/raw/05_raw_check.sql
+# 5. Run the pipeline: create raw → load CSVs → staging → marts → validate
+python pipeline/run.py
 ```
+
+The pipeline is idempotent: every step drops/truncates before recreating, so it can be re-run safely.
 
 Metabase runs at http://localhost:3000 (connect to host `db`, port `5432`, schema `marts`).
 
-`scripts/create_raw_tables.sh <year>` regenerates the raw DDL from the CSV headers; `scripts/load_raw_tables.sh <year>` regenerates the load script.
+Optional:
+- `scripts/create_raw_tables.sh <year> > sql/raw/03_raw_schema_generated.sql` regenerates the raw DDL from the CSV headers.
+- `sql/raw/05_raw_check.sql` holds the exploratory data quality checks on raw (keys, orphans, amounts by status).
 
 ## Repository structure
 
 ```
+├── pipeline/run.py      Python orchestrator (load, transform, validate)
+├── requirements.txt     Python dependencies
 ├── docker-compose.yml   Postgres + Metabase
 ├── .env.example         credentials template
-├── scripts/             Bash generators for raw DDL and load
+├── scripts/             Bash generator for raw DDL
 ├── sql/
-│   ├── raw/             schema, load, quality checks
+│   ├── raw/             schema + quality checks
 │   ├── staging/         typed and cleaned tables
 │   └── marts/           one table per dashboard question
 ├── docs/                staging table docs + dashboard screenshot
 └── data/                CSVs (git-ignored)
 ```
 
-## Next steps (v2)
+## Future improvements
 
-- Python pipeline (psycopg): download, load, run SQL in order, validate counts, tests with pytest.
+- Automatic download of the CSVs and support for multiple years.
+- Unit tests with pytest.
 - Public dashboard in Streamlit.
 - Spending by category (goods / services / works) and estimated vs. awarded amount ("savings").
 - Split consortium amounts equally among members.
